@@ -1,6 +1,5 @@
 """Bot Discord theo dõi vàng: tin tức, lịch kinh tế Mỹ, tín hiệu xu hướng.
-Cài:  pip install requests feedparser yfinance
-Đặt biến môi trường DISCORD_WEBHOOK rồi chạy:  python gold_bot.py
+Chạy trên GitHub Actions; khóa lấy từ Secrets.
 """
 import json, os, time
 from datetime import datetime, timezone, timedelta
@@ -40,16 +39,22 @@ def send(text):
 
 def check_news(state):
     feed = feedparser.parse(NEWS_URL)
-    sent = 0
-    for e in feed.entries:
-        if e.link in state["seen"]:
-            continue
-        if any(k in e.title.lower() + " " for k in KEYWORDS):
-            send(f"📰 {e.title}\n{e.link}")
-            state["seen"].append(e.link)
-            sent += 1
-            if sent == 5:  # tránh spam
-                break
+    new = [e for e in feed.entries
+           if e.link not in state["seen"]
+           and any(k in e.title.lower() + " " for k in KEYWORDS)][:8]
+    if not new:
+        return
+    prompt = ("Dưới đây là tiêu đề các bản tin liên quan đến vàng. Tóm tắt bằng tiếng Việt "
+              "thành tối đa 4 gạch đầu dòng ngắn, gộp tin trùng nhau. Chỉ dùng thông tin "
+              "có trong tiêu đề, không suy đoán thêm.\n\n" + "\n".join(e.title for e in new))
+    r = requests.post("https://generativelanguage.googleapis.com/v1beta/models/"
+                      "gemini-3.5-flash-lite:generateContent",
+                      headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+                      json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
+    r.raise_for_status()
+    summary = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    send(("📰 Tóm tắt tin vàng\n" + summary)[:1900])
+    state["seen"].extend(e.link for e in new)
 
 
 def check_calendar(state, cache):

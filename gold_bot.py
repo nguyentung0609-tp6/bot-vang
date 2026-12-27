@@ -107,6 +107,34 @@ def check_signal(state):
              "Tín hiệu kỹ thuật tham khảo, không phải dự đoán chắc chắn.")
         state["signal"] = signal
 
+def check_brief(state, cache):
+    now = datetime.now(VN)
+    manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    today = f"{now:%Y-%m-%d}"
+    if not manual and (now.hour < 7 or state.get("brief") == today):
+        return
+    lines = [f"🌅 Bản tin sáng {now:%d/%m}"]
+    for ev in cache["events"]:
+        when = datetime.fromisoformat(ev["date"])
+        if ev.get("country") == "USD" and ev.get("impact") == "High" and when > now:
+            lines.append(f"• {when.astimezone(VN):%d/%m %H:%M} {ev['title']} | "
+                         f"Dự báo: {ev.get('forecast') or '-'} | Kỳ trước: {ev.get('previous') or '-'}")
+    if len(lines) == 1:
+        lines.append("Lịch tuần này chưa còn số liệu Mỹ quan trọng nào.")
+    if today <= "2027-01-27":  # kỳ họp Fed 26-27/1/2027
+        try:
+            price = yf.Ticker("ZQG27.CBT").history(period="5d")["Close"].iloc[-1]
+            url = "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/1.json"
+            effr = requests.get(url, timeout=20).json()["refRates"][0]["percentRate"]
+            move = (100 - price - effr) / 0.25
+            word = "tăng" if move >= 0 else "giảm"
+            lines.append(f"Fed họp 26-27/1: khả năng {word} 0,25% khoảng "
+                         f"{min(abs(move), 1):.0%} (bot tự ước tính)")
+        except Exception as ex:
+            lines.append("Chưa tính được xác suất Fed.")
+            print(f"Lỗi Fed: {type(ex).__name__}")
+    send("\n".join(lines)[:1900])
+    state["brief"] = today
 
 def main():
     state, cache = load_state(), {}
@@ -115,7 +143,7 @@ def main():
     failed = 0
     for name, job in [("lịch", lambda: check_calendar(state, cache)),
                       ("tin", lambda: check_news(state)),
-                      ("tín hiệu", lambda: check_signal(state))]:
+                      ("tín hiệu", lambda: check_signal(state)), ("bản tin", lambda: check_brief(state, cache))]:
         try:
             job()
         except Exception as ex:  # một nguồn lỗi không làm dừng bot

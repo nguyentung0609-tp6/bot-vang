@@ -105,17 +105,20 @@ def check_signal(state):
 
 def main():
     state, cache = load_state(), {}
-    send("✅ Bot vàng đã chạy.")
-    while True:
-        for name, job in [("lịch", lambda: check_calendar(state, cache)),
-                          ("tin", lambda: check_news(state)),
-                          ("tín hiệu", lambda: check_signal(state))]:
-            try:
-                job()
-            except Exception as ex:  # một nguồn lỗi không làm dừng bot
-                print(f"Lỗi {name}: {type(ex).__name__}")
-        save_state(state)
-        time.sleep(300)
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        send("✅ Bot vàng đã chạy trên GitHub.")
+    failed = 0
+    for name, job in [("lịch", lambda: check_calendar(state, cache)),
+                      ("tin", lambda: check_news(state)),
+                      ("tín hiệu", lambda: check_signal(state))]:
+        try:
+            job()
+        except Exception as ex:  # một nguồn lỗi không làm dừng bot
+            failed += 1
+            print(f"Lỗi {name}: {type(ex).__name__}")
+    save_state(state)
+    if failed == 3:
+        raise SystemExit("Cả 3 phần đều lỗi")
 
 
 if __name__ == "__main__":

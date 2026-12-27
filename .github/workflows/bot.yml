@@ -19,6 +19,7 @@ jobs:
       - run: python gold_bot.py
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       - name: Luu trang thai
         run: |
           git config user.name "gold-bot"

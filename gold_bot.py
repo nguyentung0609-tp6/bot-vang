@@ -1,0 +1,122 @@
+"""Bot Discord theo dõi vàng: tin tức, lịch kinh tế Mỹ, tín hiệu xu hướng.
+Cài:  pip install requests feedparser yfinance
+Đặt biến môi trường DISCORD_WEBHOOK rồi chạy:  python gold_bot.py
+"""
+import json, os, time
+from datetime import datetime, timezone, timedelta
+
+import feedparser
+import requests
+import yfinance as yf
+
+WEBHOOK = os.environ["DISCORD_WEBHOOK"]
+STATE_FILE = "gold_bot_state.json"
+VN = timezone(timedelta(hours=7))
+NEWS_URL = ("https://news.google.com/rss/search?q=gold+price+OR+XAUUSD+OR+"
+            "Federal+Reserve+when:6h&hl=en-US&gl=US&ceid=US:en")
+CAL_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+KEYWORDS = ["fed ", "fomc", "powell", "rate cut", "rate hike", "cpi", "inflation",
+            "payroll", "war", "attack", "sanction", "tariff", "central bank"]
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"seen": [], "signal": None}
+
+
+def save_state(state):
+    state["seen"] = state["seen"][-500:]
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f)
+
+
+def send(text):
+    r = requests.post(WEBHOOK, json={"content": text}, timeout=20)
+    r.raise_for_status()
+
+
+def check_news(state):
+    feed = feedparser.parse(NEWS_URL)
+    sent = 0
+    for e in feed.entries:
+        if e.link in state["seen"]:
+            continue
+        if any(k in e.title.lower() + " " for k in KEYWORDS):
+            send(f"📰 {e.title}\n{e.link}")
+            state["seen"].append(e.link)
+            sent += 1
+            if sent == 5:  # tránh spam
+                break
+
+
+def check_calendar(state, cache):
+    # Chỉ tải lịch mỗi giờ để không bị chặn
+    if time.time() - cache.get("at", 0) > 3600:
+        r = requests.get(CAL_URL, timeout=20)
+        r.raise_for_status()
+        cache.update(at=time.time(), events=r.json())
+    now = datetime.now(timezone.utc)
+    for ev in cache["events"]:
+        if ev.get("country") != "USD" or ev.get("impact") != "High":
+            continue
+        when = datetime.fromisoformat(ev["date"])
+        key = ev["title"] + ev["date"]
+        if timedelta(0) < when - now <= timedelta(minutes=60) and key not in state["seen"]:
+            send(f"⏰ Sắp công bố: {ev['title']}\n"
+                 f"Lúc {when.astimezone(VN):%H:%M %d/%m} (giờ VN)\n"
+                 f"Dự báo: {ev.get('forecast') or '-'} | Kỳ trước: {ev.get('previous') or '-'}\n"
+                 "Giá có thể biến động mạnh, cân nhắc đứng ngoài.")
+            state["seen"].append(key)
+
+
+def check_signal(state):
+    df = yf.Ticker("GC=F").history(period="60d", interval="1h")
+    df = df.iloc[:-1]  # bỏ nến chưa đóng
+    if len(df) < 200:
+        return
+    close = df["Close"]
+    ema50 = close.ewm(span=50, adjust=False).mean().iloc[-1]
+    ema200 = close.ewm(span=200, adjust=False).mean().iloc[-1]
+    diff = close.diff()
+    gain = diff.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-diff.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    rsi = (100 - 100 / (1 + gain / loss)).iloc[-1]
+    atr = (df["High"] - df["Low"]).rolling(14).mean().iloc[-1]
+    price = close.iloc[-1]
+
+    if price > ema50 > ema200 and rsi < 70:
+        signal = "NGHIÊNG MUA"
+    elif price < ema50 < ema200 and rsi > 30:
+        signal = "NGHIÊNG BÁN"
+    else:
+        signal = "ĐỨNG NGOÀI"
+
+    if signal != state["signal"]:
+        send(f"📊 Vàng (hợp đồng tương lai GC=F, khung H1): {signal}\n"
+             f"Giá: {price:.1f} | RSI: {rsi:.0f}\n"
+             f"EMA50: {ema50:.1f} | EMA200: {ema200:.1f}\n"
+             f"Biên độ TB 1 giờ: {atr:.1f}\n"
+             "Tín hiệu kỹ thuật tham khảo, không phải dự đoán chắc chắn.")
+        state["signal"] = signal
+
+
+def main():
+    state, cache = load_state(), {}
+    send("✅ Bot vàng đã chạy.")
+    while True:
+        for name, job in [("lịch", lambda: check_calendar(state, cache)),
+                          ("tin", lambda: check_news(state)),
+                          ("tín hiệu", lambda: check_signal(state))]:
+            try:
+                job()
+            except Exception as ex:  # một nguồn lỗi không làm dừng bot
+                print(f"Lỗi {name}: {type(ex).__name__}")
+        save_state(state)
+        time.sleep(300)
+
+
+if __name__ == "__main__":
+    main()

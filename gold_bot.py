@@ -134,7 +134,13 @@ def check_brief(state, cache):
         except Exception as ex:
             lines.append("Chưa tính được xác suất Fed.")
             print(f"Lỗi Fed: {type(ex).__name__}")
-    send("\n".join(lines)[:1900])
+            for name, code in [("Dầu WTI", "CL=F"), ("Dầu Brent", "BZ=F")]:
+        try:
+            c = yf.Ticker(code).history(period="5d")["Close"]
+            lines.append(f"🛢️ {name}: {c.iloc[-1]:.2f} USD ({c.iloc[-1] / c.iloc[-2] - 1:+.1%})")
+        except Exception as ex:
+            print(f"Lỗi dầu: {type(ex).__name__}")
+            send("\n".join(lines)[:1900])
     state["brief"] = today
 
 def main():

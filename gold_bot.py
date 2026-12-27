@@ -11,8 +11,9 @@ import yfinance as yf
 WEBHOOK = os.environ["DISCORD_WEBHOOK"]
 STATE_FILE = "gold_bot_state.json"
 VN = timezone(timedelta(hours=7))
-NEWS_URL = ("https://news.google.com/rss/search?q=gold+price+OR+XAUUSD+OR+"
-            "Federal+Reserve+when:6h&hl=en-US&gl=US&ceid=US:en")
+NEWS_URL = ("https://news.google.com/rss/search?q=(gold+OR+XAUUSD+OR+Federal+Reserve)+"
+            "(site:reuters.com+OR+site:cnbc.com+OR+site:kitco.com+OR+site:fxstreet.com)"
+            "+when:6h&hl=en-US&gl=US&ceid=US:en")
 CAL_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 KEYWORDS = ["fed ", "fomc", "powell", "rate cut", "rate hike", "cpi", "inflation",
             "payroll", "war", "attack", "sanction", "tariff", "central bank"]

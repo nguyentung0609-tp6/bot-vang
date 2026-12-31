@@ -159,7 +159,40 @@ def main():
     save_state(state)
     if failed == 3:
         raise SystemExit("Cả 3 phần đều lỗi")
+def check_geo(state):
+    now = datetime.now(VN)
+    manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    session = "Á" if 7 <= now.hour < 12 else "Mỹ" if now.hour >= 20 else None
+    key = f"{now:%Y-%m-%d} {session}"
+    if not manual and (session is None or state.get("geo") == key):
+        return
+    feed = feedparser.parse("https://news.google.com/rss/search?q=(oil+OR+Brent+OR+WTI)+"
+                            "(Iran+OR+Russia+OR+OPEC+OR+Israel+OR+sanctions+OR+Hormuz+OR+attack)"
+                            "+when:12h&hl=en-US&gl=US&ceid=US:en")
+    titles = [e.title for e in feed.entries[:15]]
+    if not titles:
+        return
+    prompt = ("Tóm tắt bằng tiếng Việt, tối đa 5 gạch đầu dòng, các tin địa chính trị ảnh hưởng "
+              "giá dầu Brent và WTI, gộp tin trùng. Cuối mỗi dòng ghi (có thể đẩy giá tăng), "
+              "(có thể đẩy giá giảm) hoặc (chưa rõ). Chỉ dùng thông tin trong tiêu đề, "
+              "không viết lời mở đầu.\n\n" + "\n".join(titles))
+    r = requests.post("https://generativelanguage.googleapis.com/v1beta/models/"
+                      "gemini-3.5-flash-lite:generateContent",
+                      headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+                      json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
+    r.raise_for_status()
+    title = f"🌍 Địa chính trị và dầu - phiên {session}" if session else "🌍 Địa chính trị và dầu"
+    send((title + "\n" + r.json()["candidates"][0]["content"]["parts"][0]["text"])[:1900])
+    if session:
+        state["geo"] = key
+save_state_truoc_geo = save_state
 
 
+def save_state(state):
+    try:
+        check_geo(state)
+    except Exception as ex:
+        print(f"Lỗi địa chính trị: {type(ex).__name__}")
+    save_state_truoc_geo(state)
 if __name__ == "__main__":
     main()
